@@ -1,5 +1,5 @@
 """
-Configuración del proyecto ZonaOcio (Evaluación Sumativa N°3).
+Configuración del proyecto ZonaOcio (Evaluación Sumativa N°4).
 
 Sitio web modular compuesto por dos aplicaciones:
   - videojuegos: página de inicio + catálogo de videojuegos.
@@ -10,12 +10,16 @@ y se administra desde interfaces propias (Django Templates), con inicio de
 sesión, perfiles de usuario (grupos y permisos) y recuperación de contraseña
 por correo electrónico. No se utiliza Django Admin.
 
+Desde la Evaluación N°4 también expone una API RESTful (Django REST Framework)
+protegida con JWT (SimpleJWT) y documentada con Swagger/OpenAPI (drf-spectacular).
+
 Las configuraciones sensibles (SECRET_KEY, credenciales de la base de
 datos, etc.) NO se escriben en el código: se leen desde el archivo .env
 mediante la librería python-dotenv. Ver .env.example.
 """
 
 import os
+from datetime import timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -53,6 +57,12 @@ INSTALLED_APPS = [
     "peliculas",
     "cuentas",
     "ventas",
+    # API RESTful (Evaluación N°4)
+    "rest_framework",
+    "rest_framework_simplejwt.token_blacklist",
+    "drf_spectacular",
+    "drf_spectacular_sidecar",
+    "api",
 ]
 
 MIDDLEWARE = [
@@ -138,6 +148,99 @@ if EMAIL_HOST:
 else:
     EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "ZonaOcio <no-responder@zonaocio.local>")
+
+
+# ---------------------------------------------------------------------------
+# API RESTful: Django REST Framework
+# ---------------------------------------------------------------------------
+REST_FRAMEWORK = {
+    # Solo JWT: cada petición a la API debe traer "Authorization: Bearer <token>"
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+    ],
+    # Por defecto todo endpoint exige estar autenticado
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated",
+    ],
+    # Entrada y salida siempre en formato JSON
+    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+    # Errores con formato JSON uniforme y sin exponer detalles internos
+    "EXCEPTION_HANDLER": "api.excepciones.manejador_excepciones",
+    # Paginación: evita devolver tablas completas en una sola respuesta
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 10,
+    "DEFAULT_FILTER_BACKENDS": [
+        "rest_framework.filters.SearchFilter",
+        "rest_framework.filters.OrderingFilter",
+    ],
+    # Límite de peticiones para frenar ataques de fuerza bruta y abuso
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+        "rest_framework.throttling.ScopedRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "60/minute",
+        "user": "300/minute",
+        "autenticacion": "10/minute",
+    },
+    # Documentación OpenAPI generada automáticamente
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+
+# ---------------------------------------------------------------------------
+# JWT (SimpleJWT)
+# ---------------------------------------------------------------------------
+SIMPLE_JWT = {
+    # Access token de vida corta; refresh token para renovarlo
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=int(os.getenv("JWT_ACCESS_MINUTOS", "15"))),
+    "REFRESH_TOKEN_LIFETIME": timedelta(hours=int(os.getenv("JWT_REFRESH_HORAS", "24"))),
+    # Cada renovación entrega un refresh nuevo e invalida el anterior (lista negra)
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "UPDATE_LAST_LOGIN": True,
+    "ALGORITHM": "HS256",
+    # Clave de firma desde .env (si no se define, se usa la SECRET_KEY)
+    "SIGNING_KEY": os.getenv("JWT_SIGNING_KEY", SECRET_KEY),
+    "AUTH_HEADER_TYPES": ("Bearer",),
+    "TOKEN_OBTAIN_SERIALIZER": "api.serializers.TokenConPerfilSerializer",
+}
+
+
+# ---------------------------------------------------------------------------
+# Swagger / OpenAPI (drf-spectacular)
+# ---------------------------------------------------------------------------
+SPECTACULAR_SETTINGS = {
+    "TITLE": "ZonaOcio API",
+    "DESCRIPTION": (
+        "API RESTful de ZonaOcio: mantenedores de clientes y videojuegos y la transacción "
+        "de venta de videojuegos.\n\n"
+        "**Cómo usarla:** 1) Obtén un token en `POST /api/token/` con tu usuario y contraseña. "
+        "2) Presiona **Authorize** e ingresa el `access`. 3) Prueba los endpoints.\n\n"
+        "**Perfiles:** el *Administrador* ve todos los campos, incluida la información sensible. "
+        "Los demás perfiles (*Perfil Usuario*) ven solo los campos públicos y operacionales: "
+        "sin correos, teléfonos, RUT completos ni datos financieros."
+    ),
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "TAGS": [
+        {"name": "Autenticación JWT", "description": "Obtener, renovar, validar e invalidar tokens."},
+        {"name": "Mantenedor 1: Videojuegos", "description": "Catálogo de videojuegos (CRUD)."},
+        {"name": "Mantenedor 2: Clientes", "description": "Clientes de la tienda (CRUD)."},
+        {"name": "Transacción: Ventas", "description": "Venta de videojuegos: cliente + detalle de videojuegos."},
+    ],
+    "COMPONENT_SPLIT_REQUEST": True,
+    # Swagger UI servido desde archivos locales (no depende de un CDN externo)
+    "SWAGGER_UI_DIST": "SIDECAR",
+    "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
+    "REDOC_DIST": "SIDECAR",
+    "SWAGGER_UI_SETTINGS": {
+        "persistAuthorization": True,
+        "displayRequestDuration": True,
+    },
+}
 
 
 # Internacionalización

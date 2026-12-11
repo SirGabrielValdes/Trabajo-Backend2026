@@ -4,8 +4,9 @@ Guía paso a paso para dejar el proyecto funcionando en una instancia **EC2 con 
 con **MySQL**, **phpMyAdmin**, **Gunicorn** (servidor de la aplicación) y **Apache** (servidor web).
 
 ```
-Navegador ──► Apache :80 ──┬──► /phpmyadmin  (phpMyAdmin)
-                           └──► /            ──► Gunicorn 127.0.0.1:8000 ──► Django ──► MySQL
+Navegador / App externa ──► Apache :80 ──┬──► /phpmyadmin  (phpMyAdmin)
+                                         └──► /            ──► Gunicorn 127.0.0.1:8000 ──► Django ──► MySQL
+                                                               (web en /, API REST en /api/, Swagger en /api/docs/)
 ```
 
 > 📸 A lo largo de la guía se indica con **📸 CAPTURA** cada evidencia que pide el documento técnico.
@@ -292,6 +293,59 @@ sudo systemctl restart zonaocio
 
 ---
 
+## 14. Actualizar a la Evaluación N°4 (API REST, JWT y Swagger)
+
+En una instancia que ya tenía la Evaluación N°3 funcionando:
+
+```bash
+cd ~/Trabajo-Backend2026
+source venv/bin/activate
+git pull
+pip install -r requirements.txt          # instala djangorestframework, simplejwt y drf-spectacular
+python manage.py migrate                 # crea las tablas de la lista negra de tokens JWT
+python manage.py collectstatic --noinput # copia los archivos de Swagger UI (sin esto Swagger se ve en blanco)
+sudo systemctl restart zonaocio
+```
+
+Opcional: agregar al `.env` una clave propia para firmar los tokens (si no, se usa `SECRET_KEY`):
+
+```ini
+JWT_SIGNING_KEY=otra-clave-larga-generada-con-get_random_secret_key
+JWT_ACCESS_MINUTOS=15
+JWT_REFRESH_HORAS=24
+```
+
+### Probar la API desde el navegador (Swagger)
+
+1. Abrir `http://IP_PUBLICA/api/docs/`.
+2. En **Autenticación JWT → POST /api/token/** presionar **Try it out**, escribir usuario y contraseña y **Execute**.
+3. Copiar el valor de `"access"` (sin comillas).
+4. Presionar **Authorize** (candado verde), pegar el token **sin** escribir "Bearer" y presionar **Authorize → Close**.
+5. Probar los endpoints protegidos, por ejemplo **GET /api/clientes/**.
+6. Repetir con un usuario Administrativo: los clientes aparecen **sin correo, teléfono ni RUT completo**.
+
+📸 **CAPTURAS:** Swagger con la IP pública en la barra, la ventana Authorize, una respuesta 200 como
+Administrador, la misma respuesta como Administrativo y un 401 sin token.
+
+### Probar la API desde la terminal (curl)
+
+```bash
+# 1) Obtener tokens
+curl -s -X POST http://IP_PUBLICA/api/token/ -H "Content-Type: application/json" \
+     -d '{"username": "administrativo1", "password": "SU_CLAVE"}'
+
+# 2) Consumir un endpoint protegido (reemplazar ACCESS por el token obtenido)
+curl -s http://IP_PUBLICA/api/videojuegos/ -H "Authorization: Bearer ACCESS"
+
+# 3) Renovar el access con el refresh
+curl -s -X POST http://IP_PUBLICA/api/token/refresh/ -H "Content-Type: application/json" \
+     -d '{"refresh": "REFRESH"}'
+```
+
+📸 **CAPTURA:** consumo de endpoints desde el entorno desplegado (terminal o Swagger).
+
+---
+
 ## Actualizar el proyecto después de un cambio
 
 ```bash
@@ -316,6 +370,9 @@ sudo systemctl restart zonaocio
 | **No carga la página** | Revisar que el Security Group tenga abierto el puerto 80. |
 | **El sitio y phpMyAdmin cargan muy lento** | Falta memoria: crear el swap del paso 3 y dejar Gunicorn con `--workers 2`. Revisar también en EC2 → *Monitoring* que el *CPU credit balance* no esté en 0. |
 | **No llega el correo de recuperación** | Revisar spam. Revisar `EMAIL_*` en `.env` (contraseña de aplicación de 16 caracteres sin espacios, puerto 587, `EMAIL_USE_TLS=True`), reiniciar el servicio y ver el error con `sudo journalctl -u zonaocio -n 50`. El usuario debe tener ese correo registrado. |
+| **Swagger se ve en blanco** | Faltan los archivos estáticos de Swagger: `python manage.py collectstatic --noinput` y reiniciar el servicio. |
+| **401 "El token no es válido, expiró o fue invalidado"** | El access dura 15 minutos: pedir uno nuevo en `/api/token/` o renovarlo en `/api/token/refresh/`, y volver a presionar **Authorize**. |
+| **429 Too Many Requests en /api/token/** | Límite de 10 intentos por minuto (protección contra fuerza bruta): esperar un minuto. |
 | **El enlace del correo dice "no válido"** | El enlace vence en 1 hora y sirve una sola vez. Solicitar uno nuevo. |
 | **Tarda varios segundos antes de abrir** | El navegador intenta `https://` primero. Escribir la dirección completa: `http://IP_PUBLICA/`. |
 
@@ -338,3 +395,22 @@ sudo systemctl restart zonaocio
 | Migraciones | `python manage.py showmigrations` |
 | GitHub | `git log --oneline` (desarrollo incremental) y el repositorio en GitHub |
 | AWS | Aplicación funcionando en `http://IP_PUBLICA/` desde la EC2 |
+
+## Checklist para la revisión presencial (Evaluación N°4)
+
+| Requisito | Cómo demostrarlo |
+|---|---|
+| Acceso a la EC2 | EC2 Instance Connect o `ssh -i zonaocio-clave.pem ubuntu@IP_PUBLICA` |
+| Entorno virtual operativo | `source venv/bin/activate` → `(venv)` y `pip list` (djangorestframework, simplejwt, drf-spectacular) |
+| Proyecto y base de datos | `sudo systemctl status zonaocio` y `python manage.py showmigrations` |
+| Configuración de DRF | `zonaocio/settings.py` → `REST_FRAMEWORK`, `SIMPLE_JWT`, `SPECTACULAR_SETTINGS` |
+| Serializers y endpoints | `api/serializers.py`, `api/views.py`, `api/urls.py` |
+| Access y refresh token | Swagger → `POST /api/token/` y `POST /api/token/refresh/` |
+| Endpoints protegidos | `GET /api/clientes/` sin token → **401** |
+| Authorize en Swagger | Botón **Authorize** con el access token → **200** |
+| Restricción por perfil | Con Administrativo: `DELETE /api/clientes/{id}/` → **403** |
+| Datos sensibles | `GET /api/clientes/` como Administrador (todo) vs. Administrativo (sin correo, teléfono, RUT completo ni montos) |
+| CRUD de mantenedores | `/api/videojuegos/` y `/api/clientes/`: GET, POST, PUT, DELETE |
+| Transacción | `/api/ventas/`: registrar, consultar, modificar (Administrador) y anular |
+| Códigos HTTP y JSON | 200, 201, 400 (datos inválidos), 401, 403, 404, 409 (eliminar con registros relacionados) |
+| Aplicación web previa | `http://IP_PUBLICA/` sigue funcionando |

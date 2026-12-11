@@ -3,13 +3,15 @@
 Proyecto de la asignatura **Programación Back End (TI3041)** – INACAP.
 
 ZonaOcio es un sitio web que reúne un catálogo de **videojuegos** y una cartelera de **películas**,
-e incorpora la **venta de videojuegos** con gestión de usuarios por perfil.
+e incorpora la **venta de videojuegos** con gestión de usuarios por perfil y una **API RESTful**
+segura (JWT) documentada con Swagger.
 
 | Evaluación | Alcance |
 |---|---|
 | Sumativa N°1 | Sitio modular con 2 apps, datos en archivos JSON, Bootstrap local y herencia de plantillas. |
 | Sumativa N°2 | Datos migrados a **MySQL** con Django ORM, variables de entorno y despliegue en **AWS EC2**. |
 | Sumativa N°3 | **Sin Django Admin**: inicio de sesión, perfiles con permisos, dashboards por perfil, recuperación de contraseña por correo, mantenedores CRUD y transacción de venta. |
+| Sumativa N°4 | **API RESTful** con Django REST Framework, autenticación **JWT** (SimpleJWT), control de acceso por perfil, protección de datos sensibles y documentación **Swagger/OpenAPI**. |
 
 ## Tecnologías
 
@@ -23,6 +25,9 @@ e incorpora la **venta de videojuegos** con gestión de usuarios por perfil.
 | Gunicorn + Apache | Servidor de aplicación y servidor web en EC2 |
 | WhiteNoise | Servir archivos estáticos |
 | Bootstrap 5.3.3 (local) | Interfaz de usuario (`static/bootstrap/`) |
+| Django REST Framework | API RESTful (serializers, ViewSets, permisos, paginación) |
+| SimpleJWT | Autenticación con access y refresh token (rotación y lista negra) |
+| drf-spectacular (+ sidecar) | Documentación OpenAPI y Swagger UI servido localmente |
 
 ## Perfiles de usuario
 
@@ -49,6 +54,42 @@ pantalla solo aparecen si el perfil tiene el permiso. Un acceso no permitido mue
 - **Transacción – Venta de videojuegos**: cliente + uno o más videojuegos. Valida stock y líneas repetidas,
   calcula subtotales y total, descuenta el stock en una transacción atómica y permite anular la venta
   (repone el stock).
+
+## API RESTful (Evaluación N°4)
+
+Documentación interactiva: **`/api/docs/`** (Swagger UI) · Esquema OpenAPI: `/api/schema/`.
+
+| Endpoint | Métodos | Descripción |
+|---|---|---|
+| `/api/token/` | POST | Obtener **access** y **refresh** token (usuario y contraseña) |
+| `/api/token/refresh/` | POST | Renovar el access (el refresh se rota y el anterior queda en lista negra) |
+| `/api/token/verify/` | POST | Validar un token |
+| `/api/token/logout/` | POST | Invalidar un refresh token |
+| `/api/perfil/` | GET | Rol, perfil de la API y permisos del usuario autenticado |
+| `/api/videojuegos/` · `/api/videojuegos/{id}/` | GET, POST, PUT, DELETE | **Mantenedor 1**: videojuegos |
+| `/api/clientes/` · `/api/clientes/{id}/` | GET, POST, PUT, DELETE | **Mantenedor 2**: clientes |
+| `/api/ventas/` · `/api/ventas/{id}/` | GET, POST, PUT, DELETE | **Transacción**: ventas (cliente + videojuegos) |
+
+**Seguridad**
+
+- Todos los recursos exigen `Authorization: Bearer <access>`. Sin token o con uno inválido → **401**.
+- Cada método exige el permiso del perfil (`view`, `add`, `change`, `delete`). Sin permiso → **403**.
+- **Perfil Administrador**: todos los campos, incluida la información sensible y financiera.
+- **Perfil Usuario** (Supervisor y Administrativo): solo campos públicos y operacionales. No recibe
+  correos, teléfonos, RUT completos (se enmascaran: `**.***.678-5`), precios, subtotales ni totales.
+  Ningún endpoint expone contraseñas.
+- Respuestas siempre en JSON, con códigos 200, 201, 400, 401, 403, 404, 405, 409, 429 y 500, y errores
+  con formato uniforme: `{"error": {"codigo", "tipo", "mensaje", "detalles"}}` (sin trazas internas).
+- Access de 15 minutos, refresh de 24 horas, límite de 10 intentos por minuto en `/api/token/`,
+  paginación de 10 registros y validación de datos (RUT, stock, rangos, duplicados).
+
+Ejemplo con `curl`:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/token/ -H "Content-Type: application/json" \
+     -d '{"username": "administrativo1", "password": "SU_CLAVE"}'
+curl http://127.0.0.1:8000/api/clientes/ -H "Authorization: Bearer ACCESS_TOKEN"
+```
 
 ## Modelo de datos
 
@@ -114,6 +155,12 @@ Trabajo-Backend2026/
 │   ├── models.py             # Cliente, Venta, DetalleVenta
 │   ├── forms.py              # Validación de RUT, stock y líneas
 │   └── servicios.py          # registrar_venta / anular_venta (transacción atómica)
+├── api/                      # API RESTful (Evaluación N°4)
+│   ├── serializers.py        # Serializers por perfil (Administrador / Usuario) y validaciones
+│   ├── views.py              # ViewSets, endpoints JWT y documentación Swagger
+│   ├── permisos.py           # Permisos por perfil y elección del serializer
+│   ├── excepciones.py        # Errores JSON uniformes (400, 401, 403, 404, 409, 500)
+│   └── urls.py               # Router REST, JWT y Swagger
 ├── deploy/                   # Servicio systemd (Gunicorn) y sitio de Apache
 └── docs/                     # Documentos técnicos y guía de despliegue EC2
 ```
@@ -130,6 +177,7 @@ Trabajo-Backend2026/
 | `/<app>/<entidad>/agregar/`, `/<id>/modificar/`, `/<id>/eliminar/` | Según permisos | Mantenedores CRUD |
 | `/ventas/` · `/ventas/nueva/` · `/ventas/<id>/` · `/ventas/<id>/anular/` | Según permisos | Transacción de venta |
 | `/ventas/clientes/` | Según permisos | Mantenedor de clientes |
+| `/api/...` · `/api/docs/` | JWT | API RESTful y Swagger (ver sección anterior) |
 
 ## Ejecución local
 
@@ -157,7 +205,7 @@ recuperación se muestra en la terminal.
 ## Despliegue en AWS EC2
 
 Ver la guía completa en [`docs/GUIA_DESPLIEGUE_EC2.md`](docs/GUIA_DESPLIEGUE_EC2.md)
-(sección 13 para actualizar una instancia que ya tenía la Evaluación N°2).
+(sección 13 para pasar de la Evaluación N°2 a la N°3 y sección 14 para actualizar a la N°4).
 
 > Las imágenes de portada son ilustraciones SVG propias; los títulos y datos de videojuegos y
 > películas son solo informativos.

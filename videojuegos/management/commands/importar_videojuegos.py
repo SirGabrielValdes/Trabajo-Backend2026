@@ -12,6 +12,8 @@ from django.db import transaction
 
 from videojuegos.models import Desarrolladora, Genero, Plataforma, Videojuego
 
+STOCK_INICIAL = 10
+
 RUTA_JSON = Path(__file__).resolve().parents[2] / "data" / "videojuegos.json"
 
 PAISES = {
@@ -60,6 +62,18 @@ class Command(BaseCommand):
                     "clasificacion": item["clasificacion"],
                     "descripcion": item["descripcion"],
                     "imagen": item["imagen"],
+                },
+                # Stock inicial solo al crear (no se pisa el stock de los ya existentes)
+                create_defaults={
+                    "genero": genero,
+                    "desarrolladora": desarrolladora,
+                    "anio": item["anio"],
+                    "precio": item["precio"],
+                    "calificacion": item["calificacion"],
+                    "clasificacion": item["clasificacion"],
+                    "descripcion": item["descripcion"],
+                    "imagen": item["imagen"],
+                    "stock": STOCK_INICIAL,
                 },
             )
             plataformas = []
